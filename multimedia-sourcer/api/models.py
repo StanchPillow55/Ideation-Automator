@@ -28,3 +28,8 @@ class Job(Base):
     __tablename__="jobs"; job_id=Column(String,primary_key=True,default=lambda:gen_id("job"))
     source_ids=Column(JSONB,default=list); status=Column(String,default="queued"); stages=Column(JSONB,default=dict); result=Column(JSONB,default=dict); error=Column(Text)
     created_at=Column(DateTime,default=datetime.utcnow); updated_at=Column(DateTime,default=datetime.utcnow,onupdate=datetime.utcnow)
+class ArtifactReview(Base):
+    """Human review gate for one artifact. The final brief exists only while state is approved."""
+    __tablename__="artifact_reviews"; pack_id=Column(String,ForeignKey("slidepacks.pack_id"),primary_key=True)
+    state=Column(String,default="pending",nullable=False); reviewer=Column(String); note=Column(Text)
+    claim_decisions=Column(JSONB,default=dict); contradictions=Column(JSONB,default=list); decided_at=Column(DateTime)

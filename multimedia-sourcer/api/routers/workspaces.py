@@ -1,4 +1,3 @@
-import os
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -8,7 +7,8 @@ from sqlalchemy.orm import Session
 from db import SessionLocal
 from models import Claim, Document, Job, SlidePack, SourceType
 from routers.claims import claim_payload
-from tasks import run_pipeline
+from services.uploads import source_path
+from tasks import STAGES, run_pipeline
 
 router = APIRouter()
 
@@ -106,20 +106,11 @@ async def upload_workspace_source(
     file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ):
-    p = db.get(SlidePack, workspace_id)
+    # Lock the row: two uploads at once would otherwise overwrite each other's source list.
+    p = db.get(SlidePack, workspace_id, with_for_update=True)
     if not p:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    if source_type not in {SourceType.pdf, SourceType.text, SourceType.markdown}:
-        raise HTTPException(status_code=400, detail="Only pdf, text, and markdown sources are supported for this MVP")
-    path = url
-    if file:
-        os.makedirs("/data/uploads", exist_ok=True)
-        dest = os.path.join("/data/uploads", file.filename)
-        with open(dest, "wb") as f:
-            f.write(await file.read())
-        path = dest
-    if not path:
-        raise HTTPException(status_code=400, detail="Provide url or file")
+    path = await source_path(url, file)
     d = Document(source_type=source_type, url_or_path=path, language="en")
     db.add(d)
     db.commit()
@@ -127,12 +118,13 @@ async def upload_workspace_source(
     refs = list(p.references or [])
     refs.append({"doc_id": d.id, "source_type": d.source_type.value, "url_or_path": d.url_or_path})
     p.references = refs
-    job = Job(source_ids=[d.id], status="queued", stages={k: "pending" for k in ["ingest", "normalize", "embed", "analyze", "synthesize", "export"]})
+    source_ids = [r["doc_id"] for r in refs]
+    job = Job(source_ids=source_ids, status="queued", stages={k: "pending" for k in STAGES})
     db.add(p)
     db.add(job)
     db.commit()
     db.refresh(job)
-    run_pipeline.delay(job.job_id, [d.id], {"workspace_id": workspace_id, "pack_id": p.pack_id})
+    run_pipeline.delay(job.job_id, source_ids, {"pack_id": p.pack_id})
     return {
         "workspace_id": p.pack_id,
         "artifact_id": p.pack_id,
