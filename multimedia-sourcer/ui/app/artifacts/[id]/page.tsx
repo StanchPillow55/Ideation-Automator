@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useState, use } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -53,7 +53,7 @@ export default function ArtifactDetailPage({ params }: { params: { id: string } 
         </div>
         <div className="flex flex-col gap-2">
             <Link href={`/workspaces/${artifact.artifact_id}`} className="text-xs text-center border px-3 py-1 rounded hover:bg-gray-50">
-                View Workspace
+                Review evidence
             </Link>
         </div>
       </div>

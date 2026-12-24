@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
+# Upload two sources, run the pipeline, approve the evidence and fetch the brief.
 set -euo pipefail
-API_BASE="http://localhost:8000"
-echo "Waiting for API..."; for i in {1..60}; do curl -sf "$API_BASE/health" >/dev/null && break; sleep 2; done
-WEB_ID=$(curl -sS -X POST -H "Content-Type: application/json" -d '{"source_type":"web","url_or_path":"file:///app/samples/sample.html"}' $API_BASE/v1/sources/json | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
-PDF_ID=$(curl -sS -F "source_type=pdf" -F "file=@api/samples/sample.pdf" $API_BASE/v1/sources | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
-YT_ID=$(curl -sS -X POST -H "Content-Type: application/json" -d '{"source_type":"youtube","url_or_path":"https://youtube.com/watch?v=abc"}' $API_BASE/v1/sources/json | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
-JOB_ID=$(curl -sS -X POST -H "Content-Type: application/json" -d "{\"source_ids\":[\"$WEB_ID\",\"$PDF_ID\",\"$YT_ID\"]}" $API_BASE/v1/pipelines/run | python3 -c 'import sys,json; print(json.load(sys.stdin)["job_id"])')
-for i in {1..120}; do J=$(curl -sS $API_BASE/v1/jobs/$JOB_ID); S=$(echo "$J" | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])'); echo "Status: $S"; [ "$S" = "completed" ] && break; [ "$S" = "failed" ] && { echo "$J"; exit 1; }; sleep 2; done
-ls -1 data/exports || true
+API="${API_BASE:-http://localhost:8000}"
+cd "$(dirname "$0")/.."
+get() { python3 -c 'import sys,json; d=json.load(sys.stdin); print(eval(sys.argv[1],{"d":d,"json":json}))' "$1"; }
+post() { curl -sSf -X POST -H 'Content-Type: application/json' -d "$2" "$API$1"; }
+
+echo "Waiting for API..."
+for _ in {1..60}; do curl -sf "$API/health" >/dev/null && break; sleep 2; done
+
+WS=$(post /v1/workspaces '{"title":"Smoke test"}' | get 'd["workspace_id"]')
+for f in notes.txt:text notes.md:markdown; do
+  JOB=$(curl -sSf -F "source_type=${f#*:}" -F "file=@api/samples/${f%:*}" "$API/v1/workspaces/$WS/sources/upload" | get 'd["job_id"]')
+  STATUS=queued
+  for _ in {1..120}; do
+    STATUS=$(curl -sSf "$API/v1/jobs/$JOB" | get 'd["status"]')
+    [ "$STATUS" = completed ] && break
+    [ "$STATUS" = failed ] && { curl -sS "$API/v1/jobs/$JOB"; exit 1; }
+    sleep 2
+  done
+  [ "$STATUS" = completed ] || { echo "Timed out waiting for $JOB"; exit 1; }
+done
+
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$API/exports/project_brief-$WS.md")
+[ "$CODE" = 404 ] || { echo "The brief exists before approval"; exit 1; }
+DECISIONS=$(curl -sSf "$API/v1/artifacts/$WS/review" | get 'json.dumps({"decisions":{c["claim_id"]:"approved" for c in d["claims"]}})')
+post "/v1/artifacts/$WS/review/claims" "$DECISIONS" >/dev/null
+post "/v1/artifacts/$WS/review" '{"decision":"approved","reviewer":"smoke test"}' >/dev/null
+curl -sSf "$API/exports/project_brief-$WS.md"
+echo "Smoke test passed for workspace $WS"

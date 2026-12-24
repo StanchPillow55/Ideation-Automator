@@ -1,6 +1,8 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { ReviewPanel } from '../../../components/review';
+import { WorkspaceUpload } from '../../../components/upload';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
@@ -23,36 +25,23 @@ type Source = {
   url_or_path: string;
 };
 
-type Claim = {
-  claim_id: string;
-  text: string;
-  support_type: string;
-  strength: number;
-  citation_key: string;
-};
-
 export default function WorkspaceDetailPage({ params }: { params: { id: string } }) {
   const workspace_id = params.id;
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
-  const [claims, setClaims] = useState<Claim[]>([]);
   const [loading, setLoading] = useState(true);
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     const load = async () => {
       try {
-        const [wRes, sRes, cRes] = await Promise.all([
+        const [wRes, sRes] = await Promise.all([
           fetch(`${API}/v1/workspaces/${workspace_id}`),
-          fetch(`${API}/v1/workspaces/${workspace_id}/sources`),
-          fetch(`${API}/v1/workspaces/${workspace_id}/claims`)
+          fetch(`${API}/v1/workspaces/${workspace_id}/sources`)
         ]);
 
         if (wRes.ok) setWorkspace(await wRes.json());
         if (sRes.ok) setSources(await sRes.json());
-        if (cRes.ok) {
-          const data = await cRes.json();
-          setClaims(data.claims || []);
-        }
       } catch (e) {
         console.error('Failed to load workspace details', e);
       } finally {
@@ -60,7 +49,12 @@ export default function WorkspaceDetailPage({ params }: { params: { id: string }
       }
     };
     load();
-  }, [workspace_id]);
+  }, [workspace_id, version]);
+
+  const reloadWorkspace = async () => {
+    const r = await fetch(`${API}/v1/workspaces/${workspace_id}`);
+    if (r.ok) setWorkspace(await r.json());
+  };
 
   if (loading) return <p>Loading workspace...</p>;
   if (!workspace) return <p>Workspace not found.</p>;
@@ -112,46 +106,21 @@ export default function WorkspaceDetailPage({ params }: { params: { id: string }
               ))
             )}
             <div className="mt-4">
-               <Link href="/sources" className="text-sm text-gray-600 hover:underline">+ Add more sources</Link>
+               <WorkspaceUpload workspaceId={workspace_id} onDone={() => setVersion(v => v + 1)} />
             </div>
           </div>
         </div>
 
         <div className="md:col-span-2 space-y-4">
-          <h2 className="text-xl font-semibold">Extracted Evidence & Claims</h2>
-          <div className="space-y-4">
-            {claims.length === 0 ? (
-              <div className="card text-center py-8 text-gray-500 italic">
-                No claims extracted yet. Run the pipeline to analyze sources.
-              </div>
-            ) : (
-              claims.map(cl => (
-                <div key={cl.claim_id} className="card">
-                  <div className="flex justify-between items-start gap-4">
-                    <p className="font-medium text-gray-900">{cl.text}</p>
-                    <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-                      cl.support_type === 'pro' ? 'bg-green-100 text-green-700' : 
-                      cl.support_type === 'con' ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-700'
-                    }`}>
-                      {cl.support_type}
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between text-xs text-gray-500">
-                    <div className="flex gap-4">
-                      <span>Strength: <span className="font-semibold">{cl.strength}/10</span></span>
-                      <span>Source: <span className="font-mono bg-gray-50 px-1">{cl.citation_key}</span></span>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+          {sources.length === 0
+            ? <p className="text-sm text-gray-500">Upload a source to extract evidence.</p>
+            : <ReviewPanel key={version} artifactId={workspace_id} onChange={reloadWorkspace} />}
         </div>
       </div>
 
       {workspace.sections && workspace.sections.length > 0 && (
         <div className="space-y-4 border-t pt-8">
-          <h2 className="text-2xl font-bold">Synthesized Project Brief</h2>
+          <h2 className="text-2xl font-bold">Claims by source</h2>
           <div className="grid gap-6">
             {workspace.sections.map((section, idx) => (
               <div key={idx} className="card p-6">
