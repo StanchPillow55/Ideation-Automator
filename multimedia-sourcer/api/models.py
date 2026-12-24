@@ -4,7 +4,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from db import Base; from pgvector.sqlalchemy import Vector
 EMBED_DIM=8
-class SourceType(str,enum.Enum): web="web"; youtube="youtube"; pdf="pdf"; docx="docx"; pptx="pptx"; audio="audio"; instagram="instagram"
+class SourceType(str,enum.Enum): pdf="pdf"; text="text"; markdown="markdown"
 def gen_id(p): return f"{p}_{uuid.uuid4().hex[:8]}"
 class Document(Base):
     __tablename__="documents"; id=Column(String,primary_key=True,default=lambda:gen_id("doc"))

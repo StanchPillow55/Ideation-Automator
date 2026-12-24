@@ -1,4 +1,4 @@
-# 🎨 Style Notes - Ideation-Automator (Multimedia Sourcer)
+# 🎨 Style Notes - Ideation-Automator (research-ops-agent)
 
 ## Language & Ecosystem
 - **Backend:** Python 3.11+ (FastAPI, SQLAlchemy, Celery)
@@ -30,7 +30,7 @@
 
 ## Project Structure
 ```
-multimedia-sourcer/
+research document-sourcer/
 ├── api/                    # FastAPI backend
 │   ├── app.py             # Main app entry
 │   ├── models.py          # SQLAlchemy models

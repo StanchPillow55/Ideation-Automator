@@ -1,13 +1,13 @@
-# 🗺️ Repo Map - Ideation-Automator (Multimedia Sourcer)
+# 🗺️ Repo Map - Ideation-Automator (research-ops-agent)
 
 ## Project Overview
-Full-stack application for ingesting multimedia content (web, YouTube, PDFs, etc.), extracting claims with citations, and synthesizing into presentation slide packs with multiple export formats.
+Full-stack application for ingesting research document content (web, YouTube, PDFs, etc.), extracting claims with citations, and synthesizing into presentation slide packs with multiple export formats.
 
 ## Directory Structure
 
 ```
 Ideation-Automator/
-├── multimedia-sourcer/
+├── research document-sourcer/
 │   ├── api/                          # FastAPI backend
 │   │   ├── app.py                   # Main FastAPI app
 │   │   ├── models.py                # SQLAlchemy models
@@ -18,7 +18,7 @@ Ideation-Automator/
 │   │   ├── routers/
 │   │   │   ├── sources.py           # Source CRUD endpoints
 │   │   │   ├── pipelines.py         # Pipeline execution
-│   │   │   └── packs.py             # SlidePack endpoints
+│   │   │   └── packs.py             # Artifact endpoints
 │   │   ├── services/
 │   │   │   ├── ingestion.py         # Content ingestion
 │   │   │   ├── rag.py               # Chunking & embeddings
@@ -32,7 +32,7 @@ Ideation-Automator/
 │   │   │   ├── page.tsx             # Home page
 │   │   │   ├── sources/page.tsx     # Sources management
 │   │   │   ├── jobs/page.tsx        # Job status
-│   │   │   └── builder/page.tsx     # Pack builder
+│   │   │   └── artifacts view/page.tsx     # Pack artifacts view
 │   │   ├── components/ui/           # shadcn/ui components
 │   │   └── package.json
 │   │
@@ -51,7 +51,7 @@ Ideation-Automator/
 | `Document` | Source document | source_type, url_or_path, raw_text, media, tables |
 | `Chunk` | Text chunk with embedding | doc_id, text, order, embedding (Vector) |
 | `Claim` | Extracted claim with citation | doc_id, chunk_id, text, support_type, citation_key |
-| `SlidePack` | Synthesized presentation | title, thesis, sections, references, exports |
+| `Artifact` | Composed presentation | title, thesis, sections, references, exports |
 | `Job` | Pipeline execution status | source_ids, status, stages, result, error |
 
 ## Source Types

@@ -1,4 +1,4 @@
-# 🧪 Testing - Ideation-Automator (Multimedia Sourcer)
+# 🧪 Testing - Ideation-Automator (research-ops-agent)
 
 ## Running Tests
 

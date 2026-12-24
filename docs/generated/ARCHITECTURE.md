@@ -1,4 +1,4 @@
-# 🏗️ Architecture - Ideation-Automator (Multimedia Sourcer)
+# 🏗️ Architecture - Ideation-Automator (research-ops-agent)
 
 ## System Overview
 
@@ -54,7 +54,7 @@ POST /v1/pipelines/run
          │
          ▼
 ┌─────────────────┐
-│  5. SYNTHESIZE  │  Build SlidePack from claims
+│  5. SYNTHESIZE  │  Build Artifact from claims
 │  (tasks.py)     │  Create sections, references
 └────────┬────────┘
          │
@@ -94,7 +94,7 @@ raw_text → chunk_text(max=300) → embed_chunks() → Vector(8)
 
 ### Export Pipeline
 ```
-SlidePack → render_pptx()  → pack_{id}.pptx
+Artifact → render_pptx()  → pack_{id}.pptx
           → render_pdf()   → pack_{id}.pdf
           → render_html()  → pack_{id}.html
           → save_marp_md() → pack_{id}.md
@@ -112,7 +112,7 @@ Document (1) ──┬── (N) Chunk
 Chunk (1) ──── (N) Claim
 
 Job ──── tracks pipeline execution
-SlidePack ──── synthesized output
+Artifact ──── composed output
 ```
 
 ## Key Design Decisions

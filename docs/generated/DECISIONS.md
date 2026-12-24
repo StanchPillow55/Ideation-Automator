@@ -1,4 +1,4 @@
-# 📋 Decisions - Ideation-Automator (Multimedia Sourcer)
+# 📋 Decisions - Ideation-Automator (research-ops-agent)
 
 ## ADR-001: Celery for Pipeline Processing
 

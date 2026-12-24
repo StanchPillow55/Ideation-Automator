@@ -31,18 +31,18 @@ def run_pipeline(job_id:str,source_ids,export_options):
         for d in ds:
             chs=s.execute(select(Chunk).where(Chunk.doc_id==d.id).order_by(Chunk.order)).scalars().all()
             for c in chs[:5]:
-                st="timestamp" if d.source_type.value=="youtube" else "quote"; span={"start":"00:00","end":"00:10"} if st=="timestamp" else {"charRange":[0,min(50,len(c.text))]}
-                s.add(Claim(doc_id=d.id,chunk_id=c.id,text=(c.text[:180]+"...") if len(c.text)>180 else c.text,support_type=st,support_span=span,citation_key=f"{d.id}:{c.id}"))
+                span={"charRange":[0,min(50,len(c.text))]}
+                s.add(Claim(doc_id=d.id,chunk_id=c.id,text=(c.text[:180]+"...") if len(c.text)>180 else c.text,support_type="quote",support_span=span,citation_key=f"{d.id}:{c.id}"))
         s.commit(); _upd(s,j,"analyze","completed")
         _upd(s,j,"synthesize","running"); secs=[]; refs=[]
         for d in ds:
             cls=s.execute(select(Claim).where(Claim.doc_id==d.id)).scalars().all()
             secs.append({"title":f"{d.source_type.value.upper()} {d.id[:6]}","bullets":[{"text":cl.text,"citation_key":cl.citation_key} for cl in cls[:5]],"figures":[]})
             refs.append({"doc_id":d.id,"source_type":d.source_type.value,"url_or_path":d.url_or_path})
-        p=SlidePack(title="Multimedia Sourcer Pack",thesis="Synthesized claims and summaries.",sections=secs,references=refs,exports={}); s.add(p); s.commit(); s.refresh(p)
+        p=SlidePack(title="Research Ops Artifact",thesis="Traceable research claims and summaries.",sections=secs,references=refs,exports={}); s.add(p); s.commit(); s.refresh(p)
         _upd(s,j,"synthesize","completed")
         _upd(s,j,"export","running")
-        notes=[f"- {d.id} includes timestamps like [00:00-00:10]." for d in ds if d.source_type.value=="youtube"] or ["No speaker notes available."]
+        notes=["Evidence review required before final export."]
         notes_p=ex.save_notes_md(p.pack_id,notes); md_p=ex.save_marp_markdown(p.pack_id,p.title,p.sections)
         html_p=ex.render_html_from_markdown(md_p,p.pack_id); pdf_p=ex.render_pdf_simple(p.pack_id,p.title,p.sections); pptx_p=ex.render_pptx(p.pack_id,p.title,p.sections)
         all_claims=[]; 

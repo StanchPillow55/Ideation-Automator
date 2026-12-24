@@ -1,11 +1,11 @@
-name: multimedia-sourcer
+name: research-ops-agent
 services:
   db:
     image: pgvector/pgvector:pg16
-    environment: { POSTGRES_DB: msourcer, POSTGRES_USER: msource, POSTGRES_PASSWORD: msource }
+    environment: { POSTGRES_DB: research_ops, POSTGRES_USER: research_ops, POSTGRES_PASSWORD: research_ops }
     ports: ["5432:5432"]
     volumes: [ "pgdata:/var/lib/postgresql/data", "./infra/db-init:/docker-entrypoint-initdb.d:ro" ]
-    healthcheck: { test: ["CMD-SHELL","pg_isready -U msource -d msourcer"], interval: 5s, timeout: 5s, retries: 20 }
+    healthcheck: { test: ["CMD-SHELL","pg_isready -U research_ops -d research_ops"], interval: 5s, timeout: 5s, retries: 20 }
   redis:
     image: redis:7-alpine
     ports: ["6379:6379"]
@@ -23,19 +23,19 @@ services:
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://minio:9000 admin admin123 &&
-      mc mb --ignore-existing local/ms-exports &&
-      mc anonymous set download local/ms-exports || true && echo ready
+      mc mb --ignore-existing local/research-ops-artifacts &&
+      mc anonymous set download local/research-ops-artifacts || true && echo ready
       "
     restart: "no"
   api:
     build: { context: ./api, dockerfile: Dockerfile }
     environment:
-      DATABASE_URL: postgresql+psycopg://msource:msource@db:5432/msourcer
+      DATABASE_URL: postgresql+psycopg://research_ops:research_ops@db:5432/research_ops
       REDIS_URL: redis://redis:6379/0
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: admin
       MINIO_SECRET_KEY: admin123
-      MINIO_BUCKET: ms-exports
+      MINIO_BUCKET: research-ops-artifacts
       EXPORTS_DIR: /data/exports
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
@@ -51,12 +51,12 @@ services:
     build: { context: ./api, dockerfile: Dockerfile }
     command: celery -A celery_app.celery worker -Ofair -Q default -l INFO
     environment:
-      DATABASE_URL: postgresql+psycopg://msource:msource@db:5432/msourcer
+      DATABASE_URL: postgresql+psycopg://research_ops:research_ops@db:5432/research_ops
       REDIS_URL: redis://redis:6379/0
       MINIO_ENDPOINT: http://minio:9000
       MINIO_ACCESS_KEY: admin
       MINIO_SECRET_KEY: admin123
-      MINIO_BUCKET: ms-exports
+      MINIO_BUCKET: research-ops-artifacts
       EXPORTS_DIR: /data/exports
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
