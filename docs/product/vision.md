@@ -2,7 +2,7 @@
 
 ## Project framing
 
-Governed Research Ops Agent turns uploaded research documents into traceable claims, contradiction flags, human-review checkpoints, and exportable artifacts. Deploying a cloud-native governed workflow on AMD Instinct MI300X VMs provides a scalable foundation for enterprise research operations, delivering high-performance inference and complex composition without relying on local hardware.
+Governed Research Ops Agent turns uploaded research documents into traceable claims, contradiction flags, human-review checkpoints, and exportable artifacts. The plan is to run model inference on AMD Instinct MI300X VMs; that deployment has not been done.
 
 ## Target users
 

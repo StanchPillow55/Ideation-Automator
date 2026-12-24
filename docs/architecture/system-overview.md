@@ -11,7 +11,7 @@ Browser / Next.js UI
       -> Celery workers
           -> PostgreSQL + pgvector
           -> S3-compatible object storage
-          -> AMD MI300X vLLM endpoint
+          -> optional OpenAI-compatible model endpoint (planned host: AMD MI300X with vLLM)
 ```
 
 ## Component split
@@ -22,35 +22,25 @@ Browser / Next.js UI
 - **Database:** PostgreSQL stores durable application state. pgvector stores or indexes embeddings for retrieval.
 - **Object storage:** S3-compatible storage holds uploaded source files and generated artifacts.
 - **Queue:** Redis backs Celery job dispatch and worker coordination.
-- **Inference:** AMD MI300X cloud VM runs vLLM behind an OpenAI-compatible endpoint.
+- **Inference:** optional. `LLM_BASE_URL` selects an OpenAI-compatible endpoint; the planned host is an AMD MI300X cloud VM running vLLM. This has only been tested with a fake server.
 
 ## Pipeline stages
 
-```text
-ingest
-  -> normalize
-  -> chunk
-  -> embed/index
-  -> extract claims
-  -> verify citations
-  -> contradiction pass
-  -> human checkpoint
-  -> compose brief
-  -> export artifacts
-```
+The job record uses these names (`api/tasks.py`):
 
-## Stage responsibilities
+- **ingest:** Read text and markdown sources. PDF text is not extracted yet; such a source is recorded without text.
+- **normalize:** Split text into chunks of up to 300 characters at sentence and line ends. Chunk and claim ids are derived from content, so they survive a rerun.
+- **embed:** Store an embedding per chunk. It is a hash placeholder, not a semantic embedding.
+- **analyze:** Extract claims, each with a quote and its position in a chunk. Model output must match a Pydantic schema, and a claim whose quote is not in the chunk is dropped.
+- **verify:** Re-check every stored quote against its chunk. A mismatch fails the job.
+- **contradictions:** Record possible disagreements between claims of different documents.
+- **synthesize:** Group the claims by source and reset the review to pending.
+- **export:** Write `literature_matrix.csv`, `contradictions.md`, `evidence_review.json`, and slides, PDF and HTML marked as drafts.
+- **review:** Wait for a person. This happens in the API and UI, not in the worker.
 
-- **Ingest:** Accept MVP source types: PDF, plain text, markdown.
-- **Normalize:** Convert source content into plain document text and metadata.
-- **Chunk:** Split document text into retrievable spans with source references.
-- **Embed/index:** Persist embeddings and make chunks retrievable.
-- **Extract claims:** Produce JSON-schema-first claim records from retrieved source context.
-- **Verify citations:** Ensure every generated claim points back to source/chunk evidence.
-- **Contradiction pass:** Compare claims across sources and produce explicit disagreement records.
-- **Human checkpoint:** Block final brief/export until evidence is approved or rejected.
-- **Compose brief:** Generate `project_brief.md` only after approval.
-- **Export artifacts:** Write CSV, markdown, JSON, and optional deck/bundle outputs.
+## Review gate
+
+Every claim must be approved or rejected before the evidence can be approved. Approval writes `project_brief.md`, `followups.json`, `brief_deck.pptx` and `artifact_bundle.zip` from the approved claims. Changing a decision or running the pipeline again withdraws those files. On disk each name carries the artifact id, for example `project_brief-<id>.md`.
 
 ## AMD MI300X inference boundary
 
@@ -64,4 +54,4 @@ The backend should call an OpenAI-compatible API served by vLLM. Do not build cu
 
 ## Current implementation note
 
-The inherited local app currently has a compact FastAPI/Celery/Next.js layout under `research document-sourcer/`, not the final proposed `apps/web` and `apps/api` monorepo layout. The next work should converge toward the target shape only when it improves demo stability.
+The inherited local app currently has a compact FastAPI/Celery/Next.js layout under `multimedia-sourcer/`, not the final proposed `apps/web` and `apps/api` monorepo layout. The next work should converge toward the target shape only when it improves demo stability.

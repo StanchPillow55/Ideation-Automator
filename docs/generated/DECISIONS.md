@@ -1,4 +1,4 @@
-# 📋 Decisions - Ideation-Automator (research-ops-agent)
+# Decisions
 
 ## ADR-001: Celery for Pipeline Processing
 
@@ -9,7 +9,7 @@ Accepted
 Use Celery with Redis for async pipeline execution.
 
 ### Rationale
-- 6-stage pipeline can take minutes
+- The pipeline can take minutes
 - Job status tracking needed
 - Error recovery per stage
 
@@ -32,7 +32,7 @@ Use PostgreSQL pgvector extension for vector storage.
 - Simpler than separate vector DB
 
 ### Evidence
-`api/models.py:16-17`
+`api/models.py`
 
 ---
 
@@ -53,7 +53,7 @@ Use SHA256 hash for embeddings instead of semantic models.
 - No semantic similarity (exact match only)
 
 ### Evidence
-`api/services/rag.py:2-3`
+`api/services/rag.py`
 
 ---
 
@@ -78,18 +78,7 @@ Use MinIO (S3-compatible) for export file storage.
 ## ADR-005: Trafilatura for Web Scraping
 
 ### Status
-Accepted
-
-### Decision
-Use trafilatura for web content extraction.
-
-### Rationale
-- Excellent boilerplate removal
-- Multi-language support
-- Handles various HTML structures
-
-### Evidence
-`api/services/ingestion.py:1,7-8`
+Superseded. Web sources were removed from the MVP, so nothing uses trafilatura now.
 
 ---
 
@@ -99,7 +88,7 @@ Use trafilatura for web content extraction.
 Accepted
 
 ### Decision
-Full-stack Docker Compose with 5 services.
+Full-stack Docker Compose.
 
 ### Rationale
 - Reproducible development environment
