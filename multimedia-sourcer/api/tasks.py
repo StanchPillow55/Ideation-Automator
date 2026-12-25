@@ -1,57 +1,206 @@
-from sqlalchemy.orm import Session; from sqlalchemy import select
-from celery_app import celery; from db import SessionLocal
-from models import Job,Document,Chunk,Claim,SlidePack
-from services import ingestion as ing, rag, export as ex
+import hashlib
 
-def _upd(s:Session,j:Job,st:str,stt:str): j.stages[st]=stt; s.add(j); s.commit()
+from sqlalchemy import select
 
-def _docs(s:Session,ids): return s.execute(select(Document).where(Document.id.in_(ids))).scalars().all()
+from celery_app import celery
+from db import SessionLocal
+from models import ArtifactReview, Chunk, Claim, Document, Job, SlidePack
+from services import evidence, export as ex, ingestion as ing, rag
+
+STAGES = ["ingest", "normalize", "embed", "analyze", "verify", "contradictions", "synthesize", "export", "review"]
+
+
+def _stable_id(prefix, *parts):
+    """Same content gives the same id, so citations survive a rerun."""
+    return f"{prefix}_{hashlib.sha256('|'.join(map(str, parts)).encode()).hexdigest()[:16]}"
+
+
+def _set_stage(s, job, stage, status):
+    # Assign a new dict: SQLAlchemy does not notice changes made inside a JSONB value.
+    job.stages = {**(job.stages or {}), stage: status}
+    s.commit()
+
+
+def _chunks(s, doc_id):
+    return s.execute(select(Chunk).where(Chunk.doc_id == doc_id).order_by(Chunk.order)).scalars().all()
+
+
+def pack_claims(s, pack):
+    """Claims of an artifact's sources, each with its citation re-checked against the stored chunk."""
+    order = [r["doc_id"] for r in pack.references or []]
+    rows = s.execute(
+        select(Claim, Chunk).join(Chunk, Claim.chunk_id == Chunk.id).where(Claim.doc_id.in_(order))
+    ).all()
+    rows.sort(key=lambda r: (order.index(r[0].doc_id), r[1].order, (r[0].support_span or {}).get("charRange", [0])[0]))
+    out = []
+    for cl, ch in rows:
+        span = cl.support_span or {}
+        start, end = span.get("charRange", [0, 0])
+        quote = span.get("quote", "")
+        out.append({
+            "claim_id": cl.claim_id, "doc_id": cl.doc_id, "chunk_id": cl.chunk_id, "text": cl.text,
+            "quote": quote, "strength": cl.strength, "support_type": cl.support_type,
+            "support_span": span, "citation_key": cl.citation_key,
+            "citation_verified": bool(quote) and ch.text[start:end] == quote,
+        })
+    return out
+
 
 @celery.task(name="run_pipeline")
-def run_pipeline(job_id:str,source_ids,export_options):
-    s=SessionLocal(); j=s.get(Job,job_id)
-    if not j: s.close(); return
+def run_pipeline(job_id: str, source_ids, export_options):
+    s = SessionLocal()
     try:
-        j.status="running"; s.add(j); s.commit()
-        _upd(s,j,"ingest","running"); ds=_docs(s,source_ids)
-        for d in ds: txt,lang=ing.ingest_by_type(d.source_type.value,d.url_or_path or ""); d.raw_text=txt; d.language=lang; s.add(d)
-        s.commit(); _upd(s,j,"ingest","completed")
-        _upd(s,j,"normalize","running"); 
-        for d in ds:
-            s.query(Chunk).filter(Chunk.doc_id==d.id).delete()
-            for i,ch in enumerate(rag.chunk_text(d.raw_text or "")): s.add(Chunk(doc_id=d.id,text=ch,order=i))
-        s.commit(); _upd(s,j,"normalize","completed")
-        _upd(s,j,"embed","running")
-        for d in ds:
-            chs=s.execute(select(Chunk).where(Chunk.doc_id==d.id).order_by(Chunk.order)).scalars().all()
-            vecs=rag.embed_chunks([c.text for c in chs])
-            for c,v in zip(chs,vecs): c.embedding=v; s.add(c)
-        s.commit(); _upd(s,j,"embed","completed")
-        _upd(s,j,"analyze","running"); s.query(Claim).filter(Claim.doc_id.in_(source_ids)).delete(synchronize_session=False)
-        for d in ds:
-            chs=s.execute(select(Chunk).where(Chunk.doc_id==d.id).order_by(Chunk.order)).scalars().all()
-            for c in chs[:5]:
-                st="timestamp" if d.source_type.value=="youtube" else "quote"; span={"start":"00:00","end":"00:10"} if st=="timestamp" else {"charRange":[0,min(50,len(c.text))]}
-                s.add(Claim(doc_id=d.id,chunk_id=c.id,text=(c.text[:180]+"...") if len(c.text)>180 else c.text,support_type=st,support_span=span,citation_key=f"{d.id}:{c.id}"))
-        s.commit(); _upd(s,j,"analyze","completed")
-        _upd(s,j,"synthesize","running"); secs=[]; refs=[]
-        for d in ds:
-            cls=s.execute(select(Claim).where(Claim.doc_id==d.id)).scalars().all()
-            secs.append({"title":f"{d.source_type.value.upper()} {d.id[:6]}","bullets":[{"text":cl.text,"citation_key":cl.citation_key} for cl in cls[:5]],"figures":[]})
-            refs.append({"doc_id":d.id,"source_type":d.source_type.value,"url_or_path":d.url_or_path})
-        p=SlidePack(title="Multimedia Sourcer Pack",thesis="Synthesized claims and summaries.",sections=secs,references=refs,exports={}); s.add(p); s.commit(); s.refresh(p)
-        _upd(s,j,"synthesize","completed")
-        _upd(s,j,"export","running")
-        notes=[f"- {d.id} includes timestamps like [00:00-00:10]." for d in ds if d.source_type.value=="youtube"] or ["No speaker notes available."]
-        notes_p=ex.save_notes_md(p.pack_id,notes); md_p=ex.save_marp_markdown(p.pack_id,p.title,p.sections)
-        html_p=ex.render_html_from_markdown(md_p,p.pack_id); pdf_p=ex.render_pdf_simple(p.pack_id,p.title,p.sections); pptx_p=ex.render_pptx(p.pack_id,p.title,p.sections)
-        all_claims=[]; 
-        for d in ds:
-            for cl in s.execute(select(Claim).where(Claim.doc_id==d.id)).scalars().all():
-                all_claims.append({"claim_id":cl.claim_id,"doc_id":cl.doc_id,"chunk_id":cl.chunk_id,"text":cl.text,"support_type":cl.support_type,"support_span":cl.support_span,"citation_key":cl.citation_key})
-        json_p=ex.save_datapack_json(p.pack_id,{"pack_id":p.pack_id,"title":p.title,"sections":p.sections,"references":p.references,"claims":all_claims,"coverage_confidence":{"coverage":0.8,"confidence":0.7}})
-        _=[ex.upload_to_minio(x) for x in [pptx_p,pdf_p,html_p,notes_p,json_p]]
-        p.exports={"pptx":pptx_p,"pdf":pdf_p,"html":html_p,"md":notes_p,"json":json_p}; s.add(p); s.commit()
-        j.status="completed"; j.result={"pack_id":p.pack_id,"exports":p.exports}; s.add(j); s.commit(); s.close()
-    except Exception as e:
-        j.status="failed"; j.error=str(e); s.add(j); s.commit(); s.close(); raise
+        job = s.get(Job, job_id)
+        if job:
+            try:
+                _run(s, job, source_ids, (export_options or {}).get("pack_id"))
+            except Exception as exc:
+                s.rollback()
+                job = s.get(Job, job_id)
+                job.status, job.error = "failed", str(exc)
+                job.stages = {k: "failed" if v == "running" else v for k, v in (job.stages or {}).items()}
+                s.commit()
+                raise
+    finally:
+        s.close()
+
+
+def _run(s, job, source_ids, pack_id):
+    job.status = "running"
+    _set_stage(s, job, "ingest", "running")
+    found = {d.id: d for d in s.execute(select(Document).where(Document.id.in_(source_ids))).scalars()}
+    docs = [found[i] for i in dict.fromkeys(source_ids) if i in found]
+    for d in docs:
+        d.raw_text, d.language = ing.ingest_by_type(d.source_type.value, d.url_or_path or "")
+    unextracted = [d.id for d in docs if ing.is_stub(d.raw_text)]
+    _set_stage(s, job, "ingest", "completed")
+
+    _set_stage(s, job, "normalize", "running")
+    ids = [d.id for d in docs]
+    # Claims point at chunks, so they have to go first.
+    s.query(Claim).filter(Claim.doc_id.in_(ids)).delete(synchronize_session=False)
+    s.query(Chunk).filter(Chunk.doc_id.in_(ids)).delete(synchronize_session=False)
+    for d in docs:
+        for i, text in enumerate(rag.chunk_text(d.raw_text)):
+            s.add(Chunk(id=_stable_id("chk", d.id, i, text), doc_id=d.id, text=text, order=i))
+    _set_stage(s, job, "normalize", "completed")
+
+    _set_stage(s, job, "embed", "running")
+    for d in docs:
+        chunks = _chunks(s, d.id)
+        for c, v in zip(chunks, rag.embed_chunks([c.text for c in chunks])):
+            c.embedding = v
+    _set_stage(s, job, "embed", "completed")
+
+    _set_stage(s, job, "analyze", "running")
+    for d in docs:
+        if d.id in unextracted:
+            continue  # there is no source text to quote
+        chunks = [{"chunk_id": c.id, "text": c.text} for c in _chunks(s, d.id)]
+        seen = set()
+        for cl in evidence.extract_claims(chunks):
+            claim_id = _stable_id("clm", cl["chunk_id"], cl["span"], cl["text"])
+            if claim_id in seen:
+                continue
+            seen.add(claim_id)
+            s.add(Claim(
+                claim_id=claim_id, doc_id=d.id, chunk_id=cl["chunk_id"], text=cl["text"], support_type="quote",
+                support_span={"charRange": cl["span"], "quote": cl["quote"]}, strength=cl["strength"],
+                citation_key=f"{d.id}:{cl['chunk_id']}",
+            ))
+    _set_stage(s, job, "analyze", "completed")
+
+    _set_stage(s, job, "verify", "running")
+    pack = s.get(SlidePack, pack_id) if pack_id else SlidePack(
+        title="Research Ops Artifact", thesis="Traceable research claims and summaries.", exports={}
+    )
+    if pack is None:
+        raise ValueError("Workspace no longer exists")
+    if not pack_id:
+        pack.references = [{"doc_id": d.id, "source_type": d.source_type.value, "url_or_path": d.url_or_path} for d in docs]
+        s.add(pack)
+        s.commit()
+    claims = pack_claims(s, pack)
+    if not all(c["citation_verified"] for c in claims):
+        raise ValueError("A claim's quote does not match its source chunk")
+    _set_stage(s, job, "verify", "completed")
+
+    _set_stage(s, job, "contradictions", "running")
+    contradictions = evidence.find_contradictions(
+        [{"claim_id": c["claim_id"], "doc_id": c["doc_id"], "text": c["text"]} for c in claims]
+    )
+    _set_stage(s, job, "contradictions", "completed")
+
+    _set_stage(s, job, "synthesize", "running")
+    pack.sections = [{
+        "title": f"{d.source_type.value.upper()} {d.id}",
+        "bullets": [{"text": c["text"], "citation_key": c["citation_key"]} for c in claims if c["doc_id"] == d.id],
+        "figures": [],
+    } for d in docs]
+    # New evidence always needs a new review.
+    review = s.get(ArtifactReview, pack.pack_id) or ArtifactReview(pack_id=pack.pack_id)
+    review.state, review.reviewer, review.note, review.decided_at = "pending", None, None, None
+    review.claim_decisions, review.contradictions = {}, contradictions
+    s.add(review)
+    _set_stage(s, job, "synthesize", "completed")
+
+    _set_stage(s, job, "export", "running")
+    pack.exports = export_evidence(pack, claims, contradictions, unextracted)
+    _set_stage(s, job, "export", "completed")
+    job.stages = {**job.stages, "review": "waiting for a person"}
+    job.status, job.result = "completed", {"pack_id": pack.pack_id, "exports": pack.exports}
+    s.commit()
+
+
+def export_evidence(pack, claims, contradictions, unextracted):
+    """Files available before review. The slide-style ones are marked as drafts."""
+    ex.remove_final(pack.pack_id)
+    pid, title = pack.pack_id, f"DRAFT, evidence not reviewed: {pack.title}"
+    slides = ex.save_marp_markdown(pid, title, pack.sections)
+    paths = {
+        "pptx": ex.render_pptx(pid, title, pack.sections),
+        "pdf": ex.render_pdf_simple(pid, title, pack.sections),
+        "html": ex.render_html_from_markdown(slides, pid),
+        "md": ex.save_notes_md(pid, ["Evidence review required before final export."]),
+        "json": ex.save_datapack_json(pid, {
+            "pack_id": pid, "title": pack.title, "sections": pack.sections,
+            "references": pack.references, "claims": claims,
+        }),
+        "literature_matrix": ex.save_literature_matrix(pid, claims),
+        "contradictions": ex.save_contradictions_md(pid, contradictions, claims),
+        "evidence_review": ex.save_evidence_review(pid, {
+            "artifact_id": pid, "state": "pending", "claims": claims,
+            "contradictions": contradictions, "sources_without_text": unextracted,
+        }),
+    }
+    for path in paths.values():
+        ex.upload_to_minio(path)
+    return paths
+
+
+def export_final(pack, review, claims, unextracted):
+    """Files that exist only after a person approved the evidence."""
+    pid = pack.pack_id
+    approved = [c for c in claims if review.claim_decisions.get(c["claim_id"]) == "approved"]
+    rejected = [c for c in claims if review.claim_decisions.get(c["claim_id"]) == "rejected"]
+    kept = {c["claim_id"] for c in approved}
+    open_items = [x for x in review.contradictions if x["claim_a"] in kept and x["claim_b"] in kept]
+    info = {"reviewer": review.reviewer, "decided_at": review.decided_at.isoformat(timespec="seconds")}
+    sections = []
+    for doc_id in dict.fromkeys(c["doc_id"] for c in approved):
+        sections.append({"title": doc_id, "bullets": [c for c in approved if c["doc_id"] == doc_id]})
+    paths = {
+        "evidence_review": ex.save_evidence_review(pid, {
+            "artifact_id": pid, "state": review.state, **info, "note": review.note,
+            "claims": [{**c, "decision": review.claim_decisions[c["claim_id"]]} for c in claims],
+            "contradictions": review.contradictions, "sources_without_text": unextracted,
+        }),
+        "project_brief": ex.save_project_brief(pid, pack.title, pack.thesis, approved, open_items, info),
+        "followups": ex.save_followups(pid, open_items, rejected, unextracted),
+        "brief_deck": ex.render_pptx(pid, pack.title, sections, name="brief_deck"),
+    }
+    keep = [pack.exports["literature_matrix"], pack.exports["contradictions"]]
+    paths["artifact_bundle"] = ex.save_bundle(pid, keep + list(paths.values()))
+    for path in paths.values():
+        ex.upload_to_minio(path)
+    return paths

@@ -1,5 +1,5 @@
 import os; from contextlib import contextmanager; from sqlalchemy import create_engine,text; from sqlalchemy.orm import sessionmaker,declarative_base
-DATABASE_URL=os.getenv("DATABASE_URL","postgresql+psycopg://msource:msource@db:5432/msourcer"); engine=create_engine(DATABASE_URL,pool_pre_ping=True)
+DATABASE_URL=os.getenv("DATABASE_URL","postgresql+psycopg://research_ops:research_ops@db:5432/research_ops"); engine=create_engine(DATABASE_URL,pool_pre_ping=True)
 SessionLocal=sessionmaker(bind=engine,autoflush=False,autocommit=False); Base=declarative_base()
 def init_db(): 
     with engine.connect() as c:

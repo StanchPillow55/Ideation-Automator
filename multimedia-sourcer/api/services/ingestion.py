@@ -1,24 +1,43 @@
-import os,re,requests,trafilatura; from typing import Tuple
-def _read_local(p): 
-    try: return open(p,"r",encoding="utf-8",errors="ignore").read()
-    except Exception: return "Stub content (binary/unreadable)."
-def fetch_web(url)->Tuple[str,str]:
-    if url.startswith("file://"): 
-        p=url[len("file://"):]; c=_read_local(p); t=trafilatura.extract(c) or c[:4000]; return (t or "No text extracted.","en")
-    r=requests.get(url,timeout=15); r.raise_for_status(); e=trafilatura.extract(r.text) or r.text; return (e[:20000],"en")
-def fetch_youtube_stub(url)->str:
-    v="/app/samples/youtube_sample.vtt"
-    if os.path.exists(v):
-        t=_read_local(v); out=[]; 
-        for line in t.splitlines():
-            if re.match(r"^\\d{2}:\\d{2}:",line): continue
-            if line.strip() and not line.startswith("WEBVTT"): out.append(line.strip())
-        return " ".join(out)[:20000]
-    return "Sample YouTube transcript text with timestamps [00:00-00:05]."
-def fetch_file_stub(path,stype)->str: return f"Stub extracted text from {stype.upper()} file: {os.path.basename(path)}."
-def ingest_by_type(source_type,url_or_path)->Tuple[str,str]:
-    st=source_type.lower()
-    if st=="web": return fetch_web(url_or_path)
-    if st=="youtube": return fetch_youtube_stub(url_or_path),"en"
-    if st in {"pdf","docx","pptx","audio","instagram"}: return fetch_file_stub(url_or_path or "",st),"en"
-    return "Unsupported source type.","en"
+"""Turn a stored source into plain text.
+
+PDF text extraction is NOT implemented: the project lists no PDF parser. A PDF is
+recorded as a source with a marker text, and the pipeline never makes claims from it.
+"""
+import os
+from pathlib import Path
+from typing import Tuple
+
+STUB_PREFIX = "Stub extracted text from PDF file:"
+UPLOADS_DIR = os.getenv("UPLOADS_DIR", "/data/uploads")
+SAMPLES_DIR = str(Path(__file__).resolve().parent.parent / "samples")
+
+
+def allowed_path(path: str) -> Path:
+    """Resolve a server-side path; only uploads and bundled samples may be read."""
+    resolved = Path(path).resolve()
+    for root in (UPLOADS_DIR, SAMPLES_DIR):
+        if resolved.is_relative_to(Path(root).resolve()):
+            return resolved
+    raise ValueError("Source path must be an uploaded file or a bundled sample")
+
+
+def fetch_pdf_stub(path: str) -> str:
+    return f"{STUB_PREFIX} {os.path.basename(path)}."
+
+
+def is_stub(text: str) -> bool:
+    return (text or "").startswith(STUB_PREFIX)
+
+
+def fetch_text(path: str) -> str:
+    return allowed_path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def ingest_by_type(source_type: str, url_or_path: str) -> Tuple[str, str]:
+    st = source_type.lower()
+    if st == "pdf":
+        allowed_path(url_or_path)
+        return fetch_pdf_stub(url_or_path), "en"
+    if st in {"text", "markdown"}:
+        return fetch_text(url_or_path), "en"
+    raise ValueError(f"Unsupported source type: {source_type}")
