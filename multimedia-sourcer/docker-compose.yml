@@ -30,14 +30,15 @@ services:
     ports: ["127.0.0.1:6379:6379"]
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 5s, retries: 20 }
   minio:
-    image: minio/minio:latest
+    # minio/minio can no longer be downloaded. This is the Chainguard build that was tested.
+    image: cgr.dev/chainguard/minio:latest@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
     command: server /data --console-address ":9001"
     environment: { MINIO_ROOT_USER: "${MINIO_ROOT_USER:-admin}", MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-admin123}" }
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: ["minio_data:/data"]
     healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 5s, timeout: 5s, retries: 20 }
   minio-setup:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio-client:latest-dev@sha256:2124981e4aac77dab9d95032ebeb1d505a0d03e3dbbacb977f445a5a13162de3
     depends_on: { minio: { condition: service_healthy } }
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-admin}
@@ -58,7 +59,7 @@ services:
     ports: ["127.0.0.1:8000:8000"]
   worker:
     build: { context: ./api }
-    command: celery -A celery_app.celery worker -Ofair -Q default -l INFO
+    command: celery -A celery_app.celery worker -c 1 -Ofair -Q default -l INFO
     environment: *api-env
     volumes: ["./data:/data"]
     depends_on:

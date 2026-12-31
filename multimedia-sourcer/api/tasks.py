@@ -71,8 +71,8 @@ def _run(s, job, source_ids, pack_id):
     found = {d.id: d for d in s.execute(select(Document).where(Document.id.in_(source_ids))).scalars()}
     docs = [found[i] for i in dict.fromkeys(source_ids) if i in found]
     for d in docs:
-        d.raw_text, d.language = ing.ingest_by_type(d.source_type.value, d.url_or_path or "")
-    unextracted = [d.id for d in docs if ing.is_stub(d.raw_text)]
+        d.raw_text, d.language, d.media = ing.ingest_by_type(d.source_type.value, d.url_or_path or "")
+    notes = ing.source_notes(docs)
     _set_stage(s, job, "ingest", "completed")
 
     _set_stage(s, job, "normalize", "running")
@@ -80,9 +80,14 @@ def _run(s, job, source_ids, pack_id):
     # Claims point at chunks, so they have to go first.
     s.query(Claim).filter(Claim.doc_id.in_(ids)).delete(synchronize_session=False)
     s.query(Chunk).filter(Chunk.doc_id.in_(ids)).delete(synchronize_session=False)
+    page_of = {}
     for d in docs:
-        for i, text in enumerate(rag.chunk_text(d.raw_text)):
-            s.add(Chunk(id=_stable_id("chk", d.id, i, text), doc_id=d.id, text=text, order=i))
+        # Each page is chunked on its own, so a chunk and its claims lie on one page.
+        parts = [(page, t) for page, text in ing.pages(d.source_type.value, d.raw_text) for t in rag.chunk_text(text)]
+        for i, (page, text) in enumerate(parts):
+            chunk_id = _stable_id("chk", d.id, i, text)
+            page_of[chunk_id] = page
+            s.add(Chunk(id=chunk_id, doc_id=d.id, text=text, order=i))
     _set_stage(s, job, "normalize", "completed")
 
     _set_stage(s, job, "embed", "running")
@@ -94,8 +99,6 @@ def _run(s, job, source_ids, pack_id):
 
     _set_stage(s, job, "analyze", "running")
     for d in docs:
-        if d.id in unextracted:
-            continue  # there is no source text to quote
         chunks = [{"chunk_id": c.id, "text": c.text} for c in _chunks(s, d.id)]
         seen = set()
         for cl in evidence.extract_claims(chunks):
@@ -103,10 +106,11 @@ def _run(s, job, source_ids, pack_id):
             if claim_id in seen:
                 continue
             seen.add(claim_id)
+            page = page_of[cl["chunk_id"]]
             s.add(Claim(
                 claim_id=claim_id, doc_id=d.id, chunk_id=cl["chunk_id"], text=cl["text"], support_type="quote",
-                support_span={"charRange": cl["span"], "quote": cl["quote"]}, strength=cl["strength"],
-                citation_key=f"{d.id}:{cl['chunk_id']}",
+                support_span={"charRange": cl["span"], "quote": cl["quote"], **({"page": page} if page else {})},
+                strength=cl["strength"], citation_key=f"{d.id}:{cl['chunk_id']}" + (f", p. {page}" if page else ""),
             ))
     _set_stage(s, job, "analyze", "completed")
 
@@ -145,14 +149,20 @@ def _run(s, job, source_ids, pack_id):
     _set_stage(s, job, "synthesize", "completed")
 
     _set_stage(s, job, "export", "running")
-    pack.exports = export_evidence(pack, claims, contradictions, unextracted)
+    pack.exports = export_evidence(pack, claims, contradictions, notes)
     _set_stage(s, job, "export", "completed")
     job.stages = {**job.stages, "review": "waiting for a person"}
-    job.status, job.result = "completed", {"pack_id": pack.pack_id, "exports": pack.exports}
+    job.status, job.result = "completed", {
+        "pack_id": pack.pack_id, "exports": pack.exports, "source_notes": notes,
+    }
     s.commit()
 
 
-def export_evidence(pack, claims, contradictions, unextracted):
+def _without_text(notes):
+    return [n["document_id"] for n in notes if not n["has_text"]]
+
+
+def export_evidence(pack, claims, contradictions, notes):
     """Files available before review. The slide-style ones are marked as drafts."""
     ex.remove_final(pack.pack_id)
     pid, title = pack.pack_id, f"DRAFT, evidence not reviewed: {pack.title}"
@@ -170,7 +180,7 @@ def export_evidence(pack, claims, contradictions, unextracted):
         "contradictions": ex.save_contradictions_md(pid, contradictions, claims),
         "evidence_review": ex.save_evidence_review(pid, {
             "artifact_id": pid, "state": "pending", "claims": claims,
-            "contradictions": contradictions, "sources_without_text": unextracted,
+            "contradictions": contradictions, "sources_without_text": _without_text(notes), "source_notes": notes,
         }),
     }
     for path in paths.values():
@@ -178,7 +188,7 @@ def export_evidence(pack, claims, contradictions, unextracted):
     return paths
 
 
-def export_final(pack, review, claims, unextracted):
+def export_final(pack, review, claims, notes):
     """Files that exist only after a person approved the evidence."""
     pid = pack.pack_id
     approved = [c for c in claims if review.claim_decisions.get(c["claim_id"]) == "approved"]
@@ -193,10 +203,11 @@ def export_final(pack, review, claims, unextracted):
         "evidence_review": ex.save_evidence_review(pid, {
             "artifact_id": pid, "state": review.state, **info, "note": review.note,
             "claims": [{**c, "decision": review.claim_decisions[c["claim_id"]]} for c in claims],
-            "contradictions": review.contradictions, "sources_without_text": unextracted,
+            "contradictions": review.contradictions,
+            "sources_without_text": _without_text(notes), "source_notes": notes,
         }),
         "project_brief": ex.save_project_brief(pid, pack.title, pack.thesis, approved, open_items, info),
-        "followups": ex.save_followups(pid, open_items, rejected, unextracted),
+        "followups": ex.save_followups(pid, open_items, rejected, notes),
         "brief_deck": ex.render_pptx(pid, pack.title, sections, name="brief_deck"),
     }
     keep = [pack.exports["literature_matrix"], pack.exports["contradictions"]]

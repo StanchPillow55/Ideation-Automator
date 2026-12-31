@@ -28,10 +28,10 @@ Browser / Next.js UI
 
 The job record uses these names (`api/tasks.py`):
 
-- **ingest:** Read text and markdown sources. PDF text is not extracted yet; such a source is recorded without text.
-- **normalize:** Split text into chunks of up to 300 characters at sentence and line ends. Chunk and claim ids are derived from content, so they survive a rerun.
+- **ingest:** Read text and markdown sources, and the text layer of PDFs page by page. PDFs are read in a separate process with limits on pages, characters, time and memory (`api/services/pdf_text.py`). What could not be read is noted in the document's `media` field and shown to the reviewer.
+- **normalize:** Split text into chunks of up to 300 characters at sentence and line ends. A chunk never spans two PDF pages. Chunk and claim ids are derived from content, so they survive a rerun.
 - **embed:** Store an embedding per chunk. It is a hash placeholder, not a semantic embedding.
-- **analyze:** Extract claims, each with a quote and its position in a chunk. Model output must match a Pydantic schema, and a claim whose quote is not in the chunk is dropped.
+- **analyze:** Extract claims, each with a quote and its position in a chunk. A claim from a PDF also stores its page in `support_span`, and its citation ends with the page, for example `p. 3`. Model output must match a Pydantic schema, and a claim whose quote is not in the chunk is dropped.
 - **verify:** Re-check every stored quote against its chunk. A mismatch fails the job.
 - **contradictions:** Record possible disagreements between claims of different documents.
 - **synthesize:** Group the claims by source and reset the review to pending.

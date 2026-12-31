@@ -32,7 +32,7 @@ def _load(artifact_id: str, db: Session, lock: bool = False):
     return p, review, pack_claims(db, p)
 
 
-def _payload(p, review, claims):
+def _payload(p, review, claims, notes):
     return {
         "artifact_id": p.pack_id,
         "state": review.state,
@@ -41,25 +41,27 @@ def _payload(p, review, claims):
         "decided_at": review.decided_at.isoformat() if review.decided_at else None,
         "claims": [{**c, "decision": review.claim_decisions.get(c["claim_id"], "pending")} for c in claims],
         "contradictions": review.contradictions,
+        "source_notes": notes,
         "exports": p.exports,
     }
 
 
-def _reopen(p, review, claims, unextracted):
+def _reopen(p, review, claims, notes):
     """A changed decision withdraws an earlier approval and its final files."""
     review.state, review.reviewer, review.note, review.decided_at = "pending", None, None, None
     if any(k in p.exports for k in FINAL):
-        p.exports = export_evidence(p, claims, review.contradictions, unextracted)
+        p.exports = export_evidence(p, claims, review.contradictions, notes)
 
 
-def _unextracted(p, db: Session):
-    docs = db.query(Document).filter(Document.id.in_([r["doc_id"] for r in p.references])).all()
-    return [d.id for d in docs if ingestion.is_stub(d.raw_text)]
+def _notes(p, db: Session):
+    docs = db.query(Document).filter(Document.id.in_([r["doc_id"] for r in p.references])).order_by(Document.created_at).all()
+    return ingestion.source_notes(docs)
 
 
 @router.get("/artifacts/{artifact_id}/review")
 def get_review(artifact_id: str, db: Session = Depends(get_db)):
-    return _payload(*_load(artifact_id, db))
+    p, review, claims = _load(artifact_id, db)
+    return _payload(p, review, claims, _notes(p, db))
 
 
 @router.post("/artifacts/{artifact_id}/review/claims")
@@ -68,10 +70,11 @@ def decide_claims(artifact_id: str, req: ClaimDecisions, db: Session = Depends(g
     unknown = set(req.decisions) - {c["claim_id"] for c in claims}
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown claims: {sorted(unknown)}")
-    _reopen(p, review, claims, _unextracted(p, db))
+    notes = _notes(p, db)
+    _reopen(p, review, claims, notes)
     review.claim_decisions = {**review.claim_decisions, **req.decisions}
     db.commit()
-    return _payload(p, review, claims)
+    return _payload(p, review, claims, notes)
 
 
 @router.post("/artifacts/{artifact_id}/review")
@@ -85,11 +88,11 @@ def decide(artifact_id: str, req: ReviewDecision, db: Session = Depends(get_db))
             raise HTTPException(status_code=409, detail="No claim is approved, so there is nothing to brief")
         if not all(c["citation_verified"] for c in claims):
             raise HTTPException(status_code=409, detail="A citation no longer matches its source; run the pipeline again")
-    unextracted = _unextracted(p, db)
-    _reopen(p, review, claims, unextracted)
+    notes = _notes(p, db)
+    _reopen(p, review, claims, notes)
     review.state, review.reviewer, review.note = req.decision, req.reviewer, req.note
     review.decided_at = datetime.utcnow()
     if req.decision == "approved":
-        p.exports = {**p.exports, **export_final(p, review, claims, unextracted)}
+        p.exports = {**p.exports, **export_final(p, review, claims, notes)}
     db.commit()
-    return _payload(p, review, claims)
+    return _payload(p, review, claims, notes)

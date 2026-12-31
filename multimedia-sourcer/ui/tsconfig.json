@@ -11,7 +11,6 @@
     "strict": true,
     "types": [
       "react",
-      "react-dom",
       "node"
     ],
     "allowJs": true,

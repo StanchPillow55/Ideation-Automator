@@ -39,7 +39,7 @@ export function WorkspaceUpload({ workspaceId, onDone }: { workspaceId: string; 
           <option>markdown</option><option>text</option><option>pdf</option>
         </select>
       </label>
-      {kind === 'pdf' && <p className="text-xs text-gray-600">PDF text is not read yet, so a PDF produces no claims.</p>}
+      {kind === 'pdf' && <p className="text-xs text-gray-600">Only the text stored in a PDF is read. Scanned pages and pictures are not, and columns and tables can come out in the wrong order.</p>}
       <label className="block text-sm">File
         <input name="file" type="file" required accept=".pdf,.txt,.md,.markdown" className="block" />
       </label>
