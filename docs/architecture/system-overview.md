@@ -34,13 +34,25 @@ The job record uses these names (`api/tasks.py`):
 - **analyze:** Extract claims, each with a quote and its position in a chunk. A claim from a PDF also stores its page in `support_span`, and its citation ends with the page, for example `p. 3`. Model output must match a Pydantic schema, and a claim whose quote is not in the chunk is dropped.
 - **verify:** Re-check every stored quote against its chunk. A mismatch fails the job.
 - **contradictions:** Record possible disagreements between claims of different documents.
-- **synthesize:** Group the claims by source and reset the review to pending.
-- **export:** Write `literature_matrix.csv`, `contradictions.md`, `evidence_review.json`, and slides, PDF and HTML marked as drafts.
+- **synthesize:** Group the claims by source.
+- **export:** Write `literature_matrix.csv`, `contradictions.md`, `evidence_review.json`, and slides, PDF and HTML marked as drafts. Then replace the old chunks and claims, reset the review to pending, and remove the old files.
 - **review:** Wait for a person. This happens in the API and UI, not in the worker.
+
+A run keeps its results in memory until the last step. That step replaces the old evidence in one database transaction, so a run that fails or is stopped changes nothing a reviewer sees, except that it withdraws an approval. Each job writes files with its own id in their names.
+
+A job has one of these states:
+
+- **queued:** Waiting for the worker. Only one run can take a job, so a job that the queue delivers twice runs once.
+- **running:** Taken by a worker. When a worker starts, it marks a job that was left in this state as failed.
+- **completed:** The workspace shows this job's evidence.
+- **failed:** The old evidence is still there. `error` says why.
+- **skipped:** A source was added after this job was created. The job of that later upload reads all sources, so this one changes nothing.
+
+Uploads, reviews and the last step of a run lock the workspace row first and its review second, so none of them can overwrite another.
 
 ## Review gate
 
-Every claim must be approved or rejected before the evidence can be approved. Approval writes `project_brief.md`, `followups.json`, `brief_deck.pptx` and `artifact_bundle.zip` from the approved claims. Changing a decision or running the pipeline again withdraws those files. On disk each name carries the artifact id, for example `project_brief-<id>.md`.
+Every claim must be approved or rejected before the evidence can be approved. Approval writes `project_brief.md`, `followups.json`, `brief_deck.pptx` and `artifact_bundle.zip` from the approved claims. Changing a decision, adding a source or running the pipeline again withdraws those files, and so does a run that fails. On disk each name carries the artifact id, for example `project_brief-<id>.md`.
 
 ## AMD MI300X inference boundary
 

@@ -23,6 +23,7 @@ type Source = {
   document_id: string;
   source_type: string;
   url_or_path: string;
+  read: boolean;
 };
 
 export default function WorkspaceDetailPage({ params }: { params: { id: string } }) {
@@ -97,6 +98,7 @@ export default function WorkspaceDetailPage({ params }: { params: { id: string }
                   <div className="truncate font-mono text-xs mt-1" title={s.url_or_path}>
                     {s.url_or_path.split('/').pop()}
                   </div>
+                  {!s.read && <p className="mt-1 text-xs text-red-700">Not read yet: no run has finished with this source.</p>}
                   <div className="mt-2">
                     <Link href={`/documents/${s.document_id}`} className="text-blue-600 hover:underline">
                       View Document →

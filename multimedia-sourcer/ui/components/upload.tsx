@@ -20,7 +20,14 @@ export function WorkspaceUpload({ workspaceId, onDone }: { workspaceId: string; 
       formEl.reset();
       for (;;) {
         const job = await (await fetch(`${API}/v1/jobs/${up.job_id}`)).json();
-        if (job.status === 'failed') return setStatus(`Pipeline failed: ${job.error}`);
+        if (job.status === 'failed') {
+          setStatus(`Pipeline failed: ${job.error} The evidence from before this upload is still below.`);
+          return onDone();
+        }
+        if (job.status === 'skipped') {
+          setStatus('A newer upload took over and reads this file too. Reload the page when it is done.');
+          return onDone();
+        }
         if (job.status === 'completed') break;
         setStatus(`Pipeline ${job.status}...`);
         await new Promise(done => setTimeout(done, 1500));

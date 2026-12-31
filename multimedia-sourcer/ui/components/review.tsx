@@ -20,7 +20,7 @@ type Review = {
   reviewer: string | null;
   claims: Claim[];
   contradictions: Array<{ claim_a: string; claim_b: string; explanation: string; method: string }>;
-  source_notes: Array<{ document_id: string; source: string; note: string }>;
+  source_notes: Array<{ document_id: string; source: string; note: string; unfinished?: boolean }>;
 };
 
 /** Review gate: every claim needs a decision before the final brief can be generated. */
@@ -76,7 +76,7 @@ export function ReviewPanel({ artifactId, onChange }: { artifactId: string; onCh
 
       {review.source_notes.map(n => (
         <div key={n.document_id} className="card text-sm">
-          <div className="font-semibold">Text missing from {n.source}</div>
+          <div className="font-semibold">{n.unfinished ? 'Not read yet:' : 'Text missing from'} {n.source}</div>
           <p className="mt-1">{n.note}</p>
         </div>
       ))}
