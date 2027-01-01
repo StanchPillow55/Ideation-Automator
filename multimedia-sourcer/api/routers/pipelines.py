@@ -14,7 +14,7 @@ def run_pipeline_endpoint(req:PipelineRunRequest,db:Session=Depends(get_db)):
     got=db.execute(select(Document.id).where(Document.id.in_(req.source_ids))).scalars().all()
     if not req.source_ids: raise HTTPException(status_code=400,detail="Select at least one source")
     if len(got)!=len(set(req.source_ids)): raise HTTPException(status_code=400,detail="Some source_ids not found")
-    job=Job(source_ids=req.source_ids,status="queued",stages={k:"pending" for k in STAGES}); db.add(job); db.commit(); db.refresh(job)
+    job=Job(source_ids=req.source_ids,status="queued",stages={k:"pending" for k in STAGES},result={"pack_id":None}); db.add(job); db.commit(); db.refresh(job)
     run_pipeline.delay(job.job_id,req.source_ids,{}); return JobOut(job_id=job.job_id,status=job.status,stages=job.stages,result=job.result,error=job.error)
 
 @router.get("/jobs/{job_id}",response_model=JobOut)

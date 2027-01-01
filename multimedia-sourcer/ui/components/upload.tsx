@@ -20,7 +20,14 @@ export function WorkspaceUpload({ workspaceId, onDone }: { workspaceId: string; 
       formEl.reset();
       for (;;) {
         const job = await (await fetch(`${API}/v1/jobs/${up.job_id}`)).json();
-        if (job.status === 'failed') return setStatus(`Pipeline failed: ${job.error}`);
+        if (job.status === 'failed') {
+          setStatus(`Pipeline failed: ${job.error} The evidence from before this upload is still below.`);
+          return onDone();
+        }
+        if (job.status === 'skipped') {
+          setStatus('A newer upload took over and reads this file too. Reload the page when it is done.');
+          return onDone();
+        }
         if (job.status === 'completed') break;
         setStatus(`Pipeline ${job.status}...`);
         await new Promise(done => setTimeout(done, 1500));
@@ -39,7 +46,7 @@ export function WorkspaceUpload({ workspaceId, onDone }: { workspaceId: string; 
           <option>markdown</option><option>text</option><option>pdf</option>
         </select>
       </label>
-      {kind === 'pdf' && <p className="text-xs text-gray-600">PDF text is not read yet, so a PDF produces no claims.</p>}
+      {kind === 'pdf' && <p className="text-xs text-gray-600">Only the text stored in a PDF is read. Scanned pages and pictures are not, and columns and tables can come out in the wrong order.</p>}
       <label className="block text-sm">File
         <input name="file" type="file" required accept=".pdf,.txt,.md,.markdown" className="block" />
       </label>

@@ -1,5 +1,5 @@
-from html import escape; import csv,io,os,json,zipfile,boto3; from typing import Dict,Any,List
-from markdown import markdown as md_to_html; from pptx import Presentation; from reportlab.lib.pagesizes import letter; from reportlab.pdfgen import canvas
+from html import escape; import csv,io,os,re,json,zipfile,boto3; from typing import Dict,Any,List
+from markdown import markdown as md_to_html; from pptx import Presentation; from reportlab.lib.pagesizes import letter; from reportlab.lib.utils import simpleSplit; from reportlab.pdfgen import canvas
 ED=os.getenv("EXPORTS_DIR","/data/exports"); ME=os.getenv("MINIO_ENDPOINT","http://minio:9000"); AK=os.getenv("MINIO_ACCESS_KEY","admin"); SK=os.getenv("MINIO_SECRET_KEY","admin123"); B=os.getenv("MINIO_BUCKET","research-ops-artifacts")
 def _ensure(): os.makedirs(ED,exist_ok=True)
 def save_notes_md(pid,lines): _ensure(); p=os.path.join(ED,f"notes-{pid}.md"); open(p,"w",encoding="utf-8").write("\n".join(lines)); return p
@@ -17,8 +17,9 @@ def render_pdf_simple(pid,title,secs):
     for s in secs:
         c.drawString(72,y,f"Section: {s.get('title','')}"); y-=18
         for b in s.get("bullets",[]):
-            c.drawString(84,y,(f"- {b.get('text','')} ({b.get('citation_key','')})")[:100]); y-=14
-            if y<100: c.showPage(); y=h-72
+            for line in simpleSplit(f"- {b.get('text','')} ({b.get('citation_key','')})","Helvetica",11,w-156):
+                c.drawString(84,y,line); y-=14
+                if y<100: c.showPage(); c.setFont("Helvetica",11); y=h-72
     c.showPage(); c.save(); return out
 def render_pptx(pid,title,secs,name="pack"):
     _ensure(); from pptx.util import Inches
@@ -75,7 +76,7 @@ def save_evidence_review(pid, data):
     return _write(f"evidence_review-{pid}.json", json.dumps(data, indent=2))
 
 
-def save_project_brief(pid, title, thesis, claims, contradictions, review):
+def save_project_brief(pid, title, thesis, claims, contradictions, review, unfinished=()):
     lines = [f"# {title}", "", thesis or "", "", f"Evidence approved by {review['reviewer']} on {review['decided_at']}.", "", "## Approved claims", ""]
     lines += [f"- {c['text']} ({c['citation_key']})" for c in claims]
     lines += ["", "## Open disagreements", ""]
@@ -84,13 +85,16 @@ def save_project_brief(pid, title, thesis, claims, contradictions, review):
         lines.append(f"- {x['explanation']} ({by_id[x['claim_a']]['citation_key']} / {by_id[x['claim_b']]['citation_key']})")
     if not contradictions:
         lines.append("None flagged between approved claims.")
+    if unfinished:
+        lines += ["", "## Sources this brief does not cover", ""]
+        lines += [f"- {n['source']} ({n['document_id']}): no run had finished reading it when the evidence was approved." for n in unfinished]
     return _write(f"project_brief-{pid}.md", "\n".join(lines) + "\n")
 
 
-def save_followups(pid, contradictions, rejected, unextracted):
+def save_followups(pid, contradictions, rejected, source_notes):
     items = [{"type": "resolve_contradiction", "claims": [x["claim_a"], x["claim_b"]], "question": x["explanation"]} for x in contradictions]
     items += [{"type": "replace_rejected_claim", "claims": [c["claim_id"]], "question": f"Is there better evidence for: {c['text']}"} for c in rejected]
-    items += [{"type": "extract_text", "document_id": d, "question": "No text was extracted from this source; read it by hand."} for d in unextracted]
+    items += [{"type": "read_source" if n.get("unfinished") else "extract_text", "document_id": n["document_id"], "question": n["note"]} for n in source_notes]
     return _write(f"followups-{pid}.json", json.dumps(items, indent=2))
 
 
@@ -99,17 +103,35 @@ def save_bundle(pid, paths):
     out = os.path.join(ED, f"artifact_bundle-{pid}.zip")
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in paths:
-            z.write(p, os.path.basename(p).replace(f"-{pid}", ""))
+            z.write(p, re.sub(rf"-{re.escape(pid)}(-job_\w+)?", "", os.path.basename(p)))
     return out
 
 
-FINAL_NAMES = ("project_brief-{}.md", "followups-{}.json", "brief_deck-{}.pptx", "artifact_bundle-{}.zip")
+FINAL_NAMES = ("project_brief-{}.md", "followups-{}.json", "brief_deck-{}.pptx", "artifact_bundle-{}.zip", "evidence_review-{}.json")
+
+
+def draft_review(matrix, pid):
+    """The draft evidence review of the run that wrote this literature matrix. None for runs that had no names of their own."""
+    tag = os.path.basename(matrix or "")[len("literature_matrix-"):-len(".csv")]
+    return os.path.join(ED, f"evidence_review-{tag}.json") if tag and tag != pid else None
 
 
 def remove_final(pid):
-    """Withdraw the approved files, locally and in object storage."""
-    for name in (n.format(pid) for n in FINAL_NAMES):
-        path = os.path.join(ED, name)
+    """Withdraw the approved files on this machine, where people download them."""
+    for name in FINAL_NAMES:
+        path = os.path.join(ED, name.format(pid))
         if os.path.exists(path):
             os.remove(path)
-            delete_from_minio(name)
+
+
+def remove_final_copies(pid):
+    """Withdraw the copies in object storage."""
+    for name in FINAL_NAMES:
+        delete_from_minio(name.format(pid))
+
+
+def remove(paths):
+    for path in paths:
+        if os.path.exists(path):
+            os.remove(path)
+        delete_from_minio(os.path.basename(path))

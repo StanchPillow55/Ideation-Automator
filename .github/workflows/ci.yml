@@ -1,0 +1,36 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: multimedia-sourcer/api
+    # No Docker service, key or other secret is used: SQLite and stand-ins replace them.
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install requirements
+        run: pip install -r requirements.txt
+
+      - name: Run the unit tests
+        run: python -m pytest -q
+
+      - name: Run the smoke test
+        run: |
+          python tests/smoke_server.py &
+          bash ../scripts/e2e_smoke.sh

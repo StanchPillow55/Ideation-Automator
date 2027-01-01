@@ -1,14 +1,15 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from db import SessionLocal
-from models import Claim, Document, Job, SlidePack, SourceType
+from models import ArtifactReview, Claim, Document, Job, SlidePack, SourceType
 from routers.claims import claim_payload
 from services.uploads import source_path
-from tasks import STAGES, run_pipeline
+from tasks import STAGES, remove_copies, run_pipeline, withdraw
 
 router = APIRouter()
 
@@ -40,7 +41,7 @@ def workspace_payload(p: SlidePack):
     }
 
 
-def source_payload(d: Document):
+def source_payload(d: Document, read: bool = False):
     return {
         "source_id": d.id,
         "document_id": d.id,
@@ -48,6 +49,7 @@ def source_payload(d: Document):
         "source_type": d.source_type.value,
         "url_or_path": d.url_or_path,
         "language": d.language,
+        "read": read,
         "created_at": d.created_at.isoformat(),
     }
 
@@ -77,7 +79,8 @@ def list_workspace_sources(workspace_id: str, db: Session = Depends(get_db)):
         return []
     docs = db.query(Document).filter(Document.id.in_(doc_ids)).all()
     by_id = {d.id: d for d in docs}
-    return [source_payload(by_id[doc_id]) for doc_id in doc_ids if doc_id in by_id]
+    unread = {r["doc_id"] for r in refs if r.get("read") is False}
+    return [source_payload(by_id[doc_id], doc_id not in unread) for doc_id in doc_ids if doc_id in by_id]
 
 
 @router.get("/workspaces/{workspace_id}/claims")
@@ -106,24 +109,33 @@ async def upload_workspace_source(
     file: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
 ):
-    # Lock the row: two uploads at once would otherwise overwrite each other's source list.
-    p = db.get(SlidePack, workspace_id, with_for_update=True)
-    if not p:
+    if not db.get(SlidePack, workspace_id):
         raise HTTPException(status_code=404, detail="Workspace not found")
     path = await source_path(url, file)
+    # Waiting for a lock on the server's main thread would stop every other request, also the one that holds the lock.
+    return await run_in_threadpool(_add_source, db, workspace_id, source_type, path)
+
+
+def _add_source(db: Session, workspace_id: str, source_type: SourceType, path: str):
+    # Lock the row until the list is saved: two uploads at once would otherwise overwrite each other's source.
+    p = db.get(SlidePack, workspace_id, with_for_update=True, populate_existing=True)
     d = Document(source_type=source_type, url_or_path=path, language="en")
     db.add(d)
-    db.commit()
-    db.refresh(d)
-    refs = list(p.references or [])
-    refs.append({"doc_id": d.id, "source_type": d.source_type.value, "url_or_path": d.url_or_path})
-    p.references = refs
-    source_ids = [r["doc_id"] for r in refs]
-    job = Job(source_ids=source_ids, status="queued", stages={k: "pending" for k in STAGES})
-    db.add(p)
+    db.flush()
+    p.references = [*(p.references or []), {
+        "doc_id": d.id, "source_type": d.source_type.value, "url_or_path": d.url_or_path, "read": False,
+    }]
+    source_ids = [r["doc_id"] for r in p.references]
+    # An approval covers the sources that were there when it was given.
+    review = db.get(ArtifactReview, workspace_id, with_for_update=True)
+    withdrawn = review is not None and review.state == "approved"
+    if withdrawn:
+        withdraw(p, review)
+    job = Job(source_ids=source_ids, status="queued", stages={k: "pending" for k in STAGES}, result={"pack_id": workspace_id})
     db.add(job)
     db.commit()
-    db.refresh(job)
+    if withdrawn:
+        remove_copies(workspace_id)
     run_pipeline.delay(job.job_id, source_ids, {"pack_id": p.pack_id})
     return {
         "workspace_id": p.pack_id,
